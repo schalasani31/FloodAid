@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# Local database (each person makes their own with `python3 manage.py migrate`)
+db.sqlite3
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Secrets
+.env
+
+# Editor / OS files
+.vscode/
+.DS_Store

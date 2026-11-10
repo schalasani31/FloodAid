@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+
+{% block body_class %}chat-page{% endblock %}
+
+{% block content %}
+<div class="chat-area container">
+  <div class="chat-messages">
+    {% for message in chat_messages %}
+      <div class="chat-msg chat-msg-{{ message.role }}">{{ message.text }}</div>
+    {% endfor %}
+  </div>
+
+  <form class="ask-btn chat-bar" method="post" action="{% url 'chat.index' %}">
+    {% csrf_token %}
+    <input class="chat-input" type="text" name="q" placeholder="Ask a question..." autocomplete="off" aria-label="Ask a question" autofocus>
+    <button class="chat-send" type="submit" aria-label="Send">
+      <span class="ask-btn-arrow" aria-hidden="true">&rarr;</span>
+    </button>
+  </form>
+</div>
+
+<script>
+  // Start scrolled to the newest message
+  const chatMessages = document.querySelector('.chat-messages');
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+</script>
+{% endblock content %}

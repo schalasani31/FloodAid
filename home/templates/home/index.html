@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+
+{% block body_class %}home-page{% endblock %}
+
+{% block content %}
+<header class="masthead bg-index py-4">
+  <div class="container home-box pt-5">
+    <h2 class="home-title">Real help through real sources, right when you need it.</h2>
+    <p class="home-subtitle">An AI chatbot that helps flood survivors find mental health resources, understand risks, and get trustworthy answers.</p>
+    <div class="ask-btn-wrap">
+      <a href="{% url 'chat.index' %}" class="ask-btn">
+        Ask a question <span class="ask-btn-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+  </div>
+</header> 
+<div class="container d-flex align-items-center flex-column pt-2">
+  <p>After a flood, the damage doesn’t stop when the water recedes. Survivors often face lasting effects on their mental and physical health, from anxiety and PTSD to exposure to mold, contaminated water, and bacteria. At the same time, the aftermath makes support harder to reach: services are disrupted, information is scattered, and misinformation spreads quickly. </p>
+  <p>Our chatbot uses retrieval-augmented generation (RAG) to pull answers directly from a curated set of trusted sources, so every response is grounded in real information you can verify. You can ask what mental health resources are available near you, how to access them, what new health risks to watch for, and how to protect yourself and your family, all in plain language.</p>
+</div>
+{% endblock content %}

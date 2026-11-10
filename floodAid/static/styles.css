@@ -1,0 +1,201 @@
+
+/* Site colors: use var(--name) instead of hex codes */
+:root {
+  --navy: #133142;
+  --blue: #6092aa;
+  --blue-hover: #7fabc0;
+  --pale-blue: #bed4df;
+  --pale-blue-dark: #accbda;
+  --white: #ffffff;
+
+  /* Default font for all text */
+  --bs-body-font-family: "Lora", serif;
+}
+
+.alata-regular {
+  font-family: "Alata", sans-serif;
+  font-weight: 400;
+  font-style: normal;
+}
+
+
+/* ===== HEADER & FOOTER ===== */
+
+.site-header {
+  background-color: var(--navy);
+  color: var(--pale-blue);
+}
+.site-header .navbar-brand,
+.site-header .nav-link,
+.site-header .navbar-brand:hover,
+.site-header .nav-link:hover {
+  color: var(--pale-blue);
+  transition: none;
+}
+
+.site-footer {
+  background-color: var(--navy);
+  color: var(--blue);
+}
+.footer-heading {
+  border-bottom: 1px solid var(--blue);
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.footer-link {
+  display: block;
+  color: var(--blue);
+  text-decoration: none;
+  transition: none;
+}
+
+
+/* ===== HOME PAGE ===== */
+
+body.home-page {
+  margin: 0;
+  min-height: 100vh;
+  background-image: url("home/background.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+.home-box {
+  max-width: 1100px;
+}
+
+.home-title {
+  font-family: "Alata", sans-serif;
+  font-weight: 700;
+  color: var(--navy);
+  font-size: clamp(2.25rem, 6vw, 4.5rem);
+  line-height: 1.1;
+  margin-bottom: 1.5rem;
+}
+
+.home-subtitle {
+  color: var(--navy);
+  font-size: 1.2rem;
+  line-height: 1.4;
+}
+
+.ask-btn-wrap {
+  text-align: center;
+  margin-top: 2rem;
+}
+.ask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  background-color: var(--blue);
+  color: var(--navy);
+  font-family: "Alata", sans-serif;
+  font-size: 1.5rem;
+  font-weight: 400;
+  padding: 1rem 2.5rem;
+  border-radius: 999px;
+  text-decoration: none;
+  box-shadow: 0 6px 16px rgba(19, 49, 66, 0.35);
+  transition: none;
+}
+a.ask-btn:hover {
+  background-color: var(--blue-hover);
+  color: var(--navy);
+}
+
+/* Arrow slides a little to the right on hover (home button and chat send) */
+.ask-btn-arrow {
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+a.ask-btn:hover .ask-btn-arrow,
+.chat-send:hover .ask-btn-arrow {
+  transform: translateX(6px);
+}
+
+
+/* ===== CHAT PAGE ===== */
+
+body.chat-page {
+  background-color: var(--pale-blue-dark);
+}
+
+/* Chat area fills the screen below the header (72px = header height).
+   The min-height: 0 lines let the messages scroll instead of stretching the page. */
+body.chat-page main {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 72px);
+}
+.chat-area {
+  background-color: var(--pale-blue);
+  max-width: 1100px;
+  flex-grow: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 2rem 1.5rem;
+}
+
+.chat-messages {
+  flex-grow: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: 100%;
+  margin-bottom: 1.5rem;
+}
+.chat-msg {
+  max-width: 75%;
+  padding: 0.6rem 1.25rem;
+  border-radius: 1.5rem;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  color: var(--navy);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* User messages on the right */
+.chat-msg-user {
+  align-self: flex-end;
+  background-color: var(--blue);
+}
+/* Bot replies on the left */
+.chat-msg-bot {
+  align-self: flex-start;
+  background-color: var(--white);
+}
+
+.chat-bar {
+  display: flex;
+  width: 100%;
+  margin-top: auto; /* pushes it to the bottom */
+  padding: 0.5rem 0.75rem 0.5rem 1.5rem;
+  font-family: "Lora", serif;
+  font-size: 1.1rem;
+}
+.chat-input {
+  flex-grow: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: inherit;
+  font: inherit;
+}
+.chat-input::placeholder {
+  color: var(--navy);
+  opacity: 0.6;
+}
+.chat-send {
+  background: none;
+  border: none;
+  padding: 0 0.5rem;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
