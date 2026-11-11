@@ -1,11 +1,31 @@
 from django.shortcuts import redirect, render
 
 from .models import Message
+from .rag import retrieve
+from .safety import CRISIS_RESPONSE, NO_ANSWER_RESPONSE, is_crisis
 
-
+# Below this similarity the match is probably noise, so the bot admits it doesn't know
+# rather than offering unrelated health information.
+MIN_RELEVANCE = 0.1
+NO_ANSWER = NO_ANSWER_RESPONSE
 def get_bot_reply(user_text):
-    """Placeholder for the real chatbot. Swap this out for the RAG logic later."""
-    return 'Response'
+    """Answer from the knowledge dataset by returning the best-matching passage, with its source.
+
+    When an LLM is added, keep the crisis check first and the retrieve() call, and pass
+    the passages (rag.build_context includes their sources) to the model as context.
+    """
+    if is_crisis(user_text):
+        return CRISIS_RESPONSE
+
+    results = retrieve(user_text, k=1, min_score=MIN_RELEVANCE)
+    if not results:
+        return NO_ANSWER
+    chunk = results[0][1]
+    doc = chunk.document
+    reply = f'{chunk.text}\n\nSource: {doc.citation()}'
+    if doc.is_stale:
+        reply += '\n(This information may be out of date. Please check the source for the latest guidance.)'
+    return reply
 
 
 def index(request):
