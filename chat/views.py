@@ -2,15 +2,28 @@ from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from .answering import answer
+from .answering.fallback import extractive_reply
 from .models import Message
-from .rag import answer
+from .safety import NO_ANSWER_RESPONSE
+
+NO_ANSWER = NO_ANSWER_RESPONSE
 
 # Example questions shown on an empty chat ("Try asking").
 SUGGESTED_QUESTIONS = [
-    'How are floods affecting mental health in Kerr County?',
-    'Did Kerr County send emergency alerts to phones?',
-    'Why do Valencia flood survivors panic when it rains?',
+    "I've felt anxious and can't sleep since the flood. Is that normal?",
+    'How do I clean up mold safely?',
+    'Is my well water safe to drink after a flood?',
 ]
+
+
+def get_bot_reply(user_text):
+    """Basic reply without the language model: the best-matching passage, with its source.
+
+    The chat page uses answer() (Gemini + the dataset); this is also its fallback when
+    Gemini is unavailable.
+    """
+    return extractive_reply(user_text)
 
 
 def _session_key(request):
@@ -29,15 +42,14 @@ def _history(session_key):
 
 
 def _should_save(result):
-    return result.category not in ('invalid', 'error')
+    return result.category != 'invalid'
 
 
 def _handle_question(session_key, text):
     """Answer a question and save both sides of the exchange. Returns the RagResult."""
     history = _history(session_key)
     result = answer(text, history)
-    # Don't save bad input or failed answers, so the user can fix/retry without
-    # an error message ending up in the conversation history.
+    # Don't save empty or over-long input, so the user can fix it and resend.
     if _should_save(result):
         Message.objects.create(session_key=session_key, role='user', text=text.strip())
         Message.objects.create(session_key=session_key, role='bot', text=result.text)

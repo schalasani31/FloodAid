@@ -8,7 +8,7 @@
     {% for message in chat_messages %}
       <div class="chat-msg chat-msg-{{ message.role }}">{{ message.text }}</div>
     {% empty %}
-      <div class="chat-msg chat-msg-bot">Hi! Ask me about floods, staying healthy afterward, emergency alerts, or finding mental-health support. I answer from trusted news sources.</div>
+      <div class="chat-msg chat-msg-bot">Hi! Ask me about floods, staying healthy afterward, emergency alerts, or finding mental-health support. I answer from official sources like FEMA, the CDC and SAMHSA.</div>
       <div class="chat-suggestions">
         <p class="chat-suggestions-label">Try asking:</p>
         {% for question in suggested_questions %}

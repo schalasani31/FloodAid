@@ -139,8 +139,6 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash')
 # Quick, cheap step that interprets the question (about 1 second on the free tier).
 GEMINI_FAST_MODEL = os.environ.get('GEMINI_FAST_MODEL', 'gemini-3.5-flash-lite')
-# Folder of source documents the retriever searches until the ingestion pipeline is built.
-RAG_DATA_DIR = BASE_DIR / 'chat' / 'rag' / 'data'
 # How many chunks to hand to the model per question.
 RAG_TOP_K = 4
 # Longest question we accept, in characters.
