@@ -1,26 +1,73 @@
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_POST
 
 from .models import Message
+from .rag import answer
+
+# Example questions shown on an empty chat ("Try asking").
+SUGGESTED_QUESTIONS = [
+    'How are floods affecting mental health in Kerr County?',
+    'Did Kerr County send emergency alerts to phones?',
+    'Why do Valencia flood survivors panic when it rains?',
+]
 
 
-def get_bot_reply(user_text):
-    """Placeholder for the real chatbot. Swap this out for the RAG logic later."""
-    return 'Response'
-
-
-def index(request):
+def _session_key(request):
     # Make sure this visitor has a session so we can group their messages.
     if not request.session.session_key:
         request.session.create()
-    session_key = request.session.session_key
+    return request.session.session_key
+
+
+def _history(session_key):
+    """Earlier messages as {'role', 'content'} dicts, oldest first."""
+    return [
+        {'role': 'user' if m.role == 'user' else 'assistant', 'content': m.text}
+        for m in Message.objects.filter(session_key=session_key)
+    ]
+
+
+def _should_save(result):
+    return result.category not in ('invalid', 'error')
+
+
+def _handle_question(session_key, text):
+    """Answer a question and save both sides of the exchange. Returns the RagResult."""
+    history = _history(session_key)
+    result = answer(text, history)
+    # Don't save bad input or failed answers, so the user can fix/retry without
+    # an error message ending up in the conversation history.
+    if _should_save(result):
+        Message.objects.create(session_key=session_key, role='user', text=text.strip())
+        Message.objects.create(session_key=session_key, role='bot', text=result.text)
+    return result
+
+
+def index(request):
+    session_key = _session_key(request)
 
     if request.method == 'POST':
-        text = request.POST.get('q', '').strip()
-        if text:
-            Message.objects.create(session_key=session_key, role='user', text=text)
-            Message.objects.create(session_key=session_key, role='bot', text=get_bot_reply(text))
+        # Plain form submit (works without JavaScript).
+        _handle_question(session_key, request.POST.get('q', ''))
         # Redirect after POST so refreshing the page doesn't resend the message.
         return redirect('chat.index')
 
     chat_messages = Message.objects.filter(session_key=session_key)
-    return render(request, 'chat/index.html', {'chat_messages': chat_messages})
+    return render(request, 'chat/index.html', {
+        'chat_messages': chat_messages,
+        'suggested_questions': SUGGESTED_QUESTIONS,
+    })
+
+
+@require_POST
+def ask(request):
+    """JSON endpoint used by the chat page so it can show a typing indicator."""
+    session_key = _session_key(request)
+    result = _handle_question(session_key, request.POST.get('q', ''))
+    return JsonResponse({
+        'reply': result.text,
+        'category': result.category,
+        'sources': result.sources,
+        'saved': _should_save(result),
+    })
