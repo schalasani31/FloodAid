@@ -2,11 +2,18 @@ import datetime
 import tempfile
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import httpx2
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from google.genai import errors as genai_errors
 
-from .models import KnowledgeChunk, KnowledgeDocument
+from .answering import answer
+from .answering import retrieval as answering_retrieval
+from .answering.query import QueryPlan
+from .models import KnowledgeChunk, KnowledgeDocument, Message
 from .rag import build_context, chunk_text, index_document, retrieve, sync_directory
 from .safety import CRISIS_RESPONSE, is_crisis
 
@@ -261,3 +268,213 @@ class CrisisTests(TestCase):
         reply = get_bot_reply('What is the weather on Mars?')
         self.assertIn('211', reply)
         self.assertIn('1-800-985-5990', reply)
+
+# ===================================================================================
+# End User story #2: asking natural-language questions (chat/answering/).
+# Gemini is mocked everywhere, so these run offline and cost nothing.
+# ===================================================================================
+
+def make_plan(category='on_topic', queries=None, standalone='q', crisis=False):
+    return QueryPlan(
+        standalone_question=standalone,
+        search_queries=queries or ['mold cleanup protective gear'],
+        category=category,
+        crisis=crisis,
+    )
+
+
+class FakeGemini:
+    """Stands in for genai.Client(); records what the pipeline sends."""
+
+    def __init__(self, plan=None, answer_text='Here is what the sources say.', error=None):
+        self.plan_calls, self.answer_calls = [], []
+        self.plan, self.answer_text, self.error = plan or make_plan(), answer_text, error
+        self.models = SimpleNamespace(generate_content=self._generate)
+
+    def _generate(self, **kwargs):
+        if self.error:
+            raise self.error
+        if kwargs['config'].response_schema is not None:  # the question-planning step
+            self.plan_calls.append(kwargs)
+            return SimpleNamespace(parsed=self.plan, text=None)
+        self.answer_calls.append(kwargs)
+        return SimpleNamespace(parsed=None, text=self.answer_text)
+
+
+def last_text(call):
+    return call['contents'][-1].parts[0].text
+
+
+class AnsweringTestCase(TestCase):
+    """Small dataset plus a helper to swap in a fake Gemini client."""
+
+    def setUp(self):
+        for source, title, publisher, content, reviewed in [
+            ('mold.md', 'Mold cleanup after a flood', 'CDC',
+             'Wear an N95 respirator, gloves and goggles when cleaning up mold. '
+             'Dry everything within 24 to 48 hours.', datetime.date.today()),
+            ('well.md', 'Well water after a flood', 'Georgia EPD',
+             'If your private well was flooded, do not drink the water until it has been '
+             'disinfected and tested.', datetime.date.today()),
+            ('stress.md', 'How floods affect mental health', 'SAMHSA',
+             'Feeling anxious, sad or having trouble sleeping after a flood is a common reaction.',
+             datetime.date(2020, 1, 1)),  # stale on purpose
+        ]:
+            index_document(KnowledgeDocument.objects.create(
+                source=source, title=title, publisher=publisher, content=content,
+                last_reviewed=reviewed))
+
+    def use_gemini(self, client):
+        for target in ('chat.answering.query.get_client', 'chat.answering.generate.get_client'):
+            patcher = mock.patch(target, return_value=client)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return client
+
+
+class AnsweringRetrievalTests(AnsweringTestCase):
+    def test_best_match_from_dataset(self):
+        passages = answering_retrieval.retrieve(['mold cleanup respirator'])
+        self.assertEqual(passages[0].publisher, 'CDC')
+
+    def test_multiple_queries_merge_results(self):
+        passages = answering_retrieval.retrieve(['mold cleanup', 'well water disinfected'])
+        self.assertEqual({p.publisher for p in passages} >= {'CDC', 'Georgia EPD'}, True)
+
+    def test_unrelated_query_returns_nothing(self):
+        self.assertEqual(answering_retrieval.retrieve(['basketball playoff scores']), [])
+
+
+class AnsweringPipelineTests(AnsweringTestCase):
+    def test_on_topic_question_gets_answer_with_sources(self):
+        client = self.use_gemini(FakeGemini(plan=make_plan(
+            queries=['mold cleanup respirator'], standalone='How do I clean up mold safely?')))
+        result = answer('how do i clean mold')
+
+        self.assertEqual(result.category, 'on_topic')
+        self.assertEqual(result.text, 'Here is what the sources say.')
+        self.assertEqual(result.sources[0]['source'], 'CDC')
+        # The retrieved passage is actually given to Gemini.
+        prompt = last_text(client.answer_calls[0])
+        self.assertIn('N95 respirator', prompt)
+        self.assertIn('How do I clean up mold safely?', prompt)
+
+    def test_follow_up_question_passes_history_to_planner(self):
+        client = self.use_gemini(FakeGemini(plan=make_plan(queries=['well water disinfected'])))
+        history = [
+            {'role': 'user', 'content': 'How do I clean up mold?'},
+            {'role': 'assistant', 'content': 'Wear an N95 respirator.'},
+        ]
+        answer('what about my well?', history)
+
+        planner_prompt = client.plan_calls[0]['contents']
+        self.assertIn('How do I clean up mold?', planner_prompt)
+        self.assertIn('what about my well?', planner_prompt)
+        # History is also sent to the answer step as real conversation turns.
+        self.assertEqual(client.answer_calls[0]['contents'][0].role, 'user')
+
+    def test_history_never_starts_with_bot_turn(self):
+        client = self.use_gemini(FakeGemini(plan=make_plan(queries=['mold cleanup'])))
+        answer('how do I clean mold?', [{'role': 'assistant', 'content': 'Hi!'}])
+        self.assertEqual(client.answer_calls[0]['contents'][0].role, 'user')
+
+    def test_empty_question_is_rejected_without_api_call(self):
+        client = self.use_gemini(FakeGemini())
+        result = answer('   ')
+        self.assertEqual(result.category, 'invalid')
+        self.assertEqual(client.plan_calls, [])
+
+    @override_settings(CHAT_MAX_QUESTION_CHARS=20)
+    def test_long_question_is_rejected(self):
+        self.use_gemini(FakeGemini())
+        result = answer('x' * 21)
+        self.assertEqual(result.category, 'invalid')
+        self.assertIn('20 characters', result.text)
+
+    def test_off_topic_question_is_redirected(self):
+        client = self.use_gemini(FakeGemini(plan=make_plan(category='off_topic')))
+        result = answer('who won the basketball game?')
+        self.assertEqual(result.category, 'off_topic')
+        self.assertEqual(client.answer_calls, [])
+
+    def test_greeting_gets_intro(self):
+        self.use_gemini(FakeGemini(plan=make_plan(category='greeting')))
+        result = answer('hello')
+        self.assertEqual(result.category, 'greeting')
+        self.assertIn('FloodAid', result.text)
+
+    def test_no_matching_passages_uses_fixed_no_answer(self):
+        client = self.use_gemini(FakeGemini(plan=make_plan(
+            queries=['tornado shelter oklahoma'], standalone='tornado shelter oklahoma')))
+        result = answer('where is a tornado shelter in oklahoma')
+        self.assertEqual(result.category, 'no_match')
+        self.assertIn('211', result.text)
+        self.assertEqual(client.answer_calls, [])
+
+    def test_crisis_keywords_skip_gemini_entirely(self):
+        client = self.use_gemini(FakeGemini())
+        result = answer("since the flood I don't want to live anymore")
+        self.assertEqual(result.category, 'crisis')
+        self.assertEqual(result.text, CRISIS_RESPONSE)
+        self.assertEqual(client.plan_calls, [])
+
+    def test_crisis_flag_from_gemini_gets_crisis_response(self):
+        self.use_gemini(FakeGemini(plan=make_plan(crisis=True)))
+        result = answer('everything is gone and I feel hopeless')
+        self.assertEqual(result.text, CRISIS_RESPONSE)
+
+    def test_stale_source_adds_warning(self):
+        self.use_gemini(FakeGemini(plan=make_plan(queries=['anxious trouble sleeping after flood'])))
+        result = answer("I can't sleep since the flood")
+        self.assertIn('may be out of date', result.text)
+
+    def test_gemini_failure_falls_back_to_quoting_dataset(self):
+        self.use_gemini(FakeGemini(error=httpx2.ConnectError('network down')))
+        result = answer('how do I clean up mold')
+        self.assertEqual(result.category, 'fallback')
+        self.assertEqual(result.error, 'connection')
+        self.assertIn('N95', result.text)
+        self.assertIn('Source: CDC', result.text)
+
+    def test_rate_limit_is_reported(self):
+        self.use_gemini(FakeGemini(error=genai_errors.ClientError(
+            429, {'error': {'message': 'Resource exhausted', 'status': 'RESOURCE_EXHAUSTED'}})))
+        result = answer('how do I clean up mold')
+        self.assertEqual(result.error, 'rate_limit')
+
+    def test_blocked_answer_falls_back(self):
+        self.use_gemini(FakeGemini(answer_text=None, plan=make_plan(queries=['mold cleanup'])))
+        result = answer('how do I clean up mold')
+        self.assertEqual(result.category, 'fallback')
+
+    @mock.patch.dict('os.environ', {'GEMINI_API_KEY': '', 'GOOGLE_API_KEY': ''})
+    def test_missing_api_key_falls_back_instead_of_crashing(self):
+        result = answer('how do I clean up mold')
+        self.assertEqual(result.error, 'no_api_key')
+        self.assertIn('N95', result.text)
+
+
+class ChatViewTests(AnsweringTestCase):
+    def test_ask_endpoint_returns_reply_and_saves_messages(self):
+        self.use_gemini(FakeGemini(plan=make_plan(queries=['mold cleanup'])))
+        data = self.client.post('/chat/ask/', {'q': 'How do I clean up mold?'}).json()
+        self.assertEqual(data['reply'], 'Here is what the sources say.')
+        self.assertTrue(data['saved'])
+        self.assertEqual(data['sources'][0]['source'], 'CDC')
+        self.assertEqual(list(Message.objects.values_list('role', flat=True)), ['user', 'bot'])
+
+    def test_ask_endpoint_does_not_save_empty_input(self):
+        self.use_gemini(FakeGemini())
+        data = self.client.post('/chat/ask/', {'q': ''}).json()
+        self.assertFalse(data['saved'])
+        self.assertEqual(Message.objects.count(), 0)
+
+    def test_form_post_still_works_without_javascript(self):
+        self.use_gemini(FakeGemini(plan=make_plan(queries=['mold cleanup'])))
+        response = self.client.post('/chat/', {'q': 'How do I clean up mold?'})
+        self.assertRedirects(response, '/chat/')
+        self.assertEqual(Message.objects.count(), 2)
+
+    def test_empty_chat_shows_suggestions(self):
+        response = self.client.get('/chat/')
+        self.assertContains(response, 'Try asking')

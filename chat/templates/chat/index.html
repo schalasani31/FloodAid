@@ -4,15 +4,23 @@
 
 {% block content %}
 <div class="chat-area container">
-  <div class="chat-messages">
+  <div class="chat-messages" aria-live="polite">
     {% for message in chat_messages %}
       <div class="chat-msg chat-msg-{{ message.role }}">{{ message.text }}</div>
+    {% empty %}
+      <div class="chat-msg chat-msg-bot">Hi! Ask me about floods, staying healthy afterward, emergency alerts, or finding mental-health support. I answer from official sources like FEMA, the CDC and SAMHSA.</div>
+      <div class="chat-suggestions">
+        <p class="chat-suggestions-label">Try asking:</p>
+        {% for question in suggested_questions %}
+          <button type="button" class="chat-suggestion">{{ question }}</button>
+        {% endfor %}
+      </div>
     {% endfor %}
   </div>
 
-  <form class="ask-btn chat-bar" method="post" action="{% url 'chat.index' %}">
+  <form class="ask-btn chat-bar" method="post" action="{% url 'chat.index' %}" data-ask-url="{% url 'chat.ask' %}">
     {% csrf_token %}
-    <input class="chat-input" type="text" name="q" placeholder="Ask a question..." autocomplete="off" aria-label="Ask a question" autofocus>
+    <input class="chat-input" type="text" name="q" placeholder="Ask a question..." autocomplete="off" aria-label="Ask a question" maxlength="1000" autofocus>
     <button class="chat-send" type="submit" aria-label="Send">
       <span class="ask-btn-arrow" aria-hidden="true">&rarr;</span>
     </button>
@@ -20,8 +28,71 @@
 </div>
 
 <script>
-  // Start scrolled to the newest message
   const chatMessages = document.querySelector('.chat-messages');
-  chatMessages.scrollTop = chatMessages.scrollHeight;
+  const form = document.querySelector('.chat-bar');
+  const input = form.querySelector('.chat-input');
+  const sendButton = form.querySelector('.chat-send');
+  const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]').value;
+
+  function scrollToBottom() {
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function addMessage(role, text, extraClass) {
+    const div = document.createElement('div');
+    div.className = 'chat-msg chat-msg-' + role + (extraClass ? ' ' + extraClass : '');
+    div.textContent = text;  // textContent, not innerHTML, so replies can't inject HTML
+    chatMessages.appendChild(div);
+    scrollToBottom();
+    return div;
+  }
+
+  async function send(text) {
+    text = text.trim();
+    if (!text) return;
+
+    const suggestions = document.querySelector('.chat-suggestions');
+    if (suggestions) suggestions.remove();
+
+    const userBubble = addMessage('user', text);
+    input.value = '';
+    input.disabled = sendButton.disabled = true;
+    const typing = addMessage('bot', 'FloodAid is typing…', 'chat-typing');
+
+    try {
+      const response = await fetch(form.dataset.askUrl, {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrfToken },
+        body: new URLSearchParams({ q: text }),
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      typing.remove();
+      if (!data.saved) {
+        userBubble.remove();
+        input.value = text;  // let them fix it instead of retyping
+      }
+      addMessage('bot', data.reply);
+    } catch (err) {
+      typing.remove();
+      addMessage('bot', "Sorry, I couldn't send that. Please check your connection and try again.");
+      input.value = text;
+    } finally {
+      input.disabled = sendButton.disabled = false;
+      input.focus();
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    send(input.value);
+  });
+
+  document.querySelectorAll('.chat-suggestion').forEach((button) => {
+    button.addEventListener('click', () => send(button.textContent));
+  });
+
+  // Start scrolled to the newest message
+  scrollToBottom();
 </script>
 {% endblock content %}

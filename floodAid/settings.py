@@ -10,10 +10,16 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
+import os
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load secrets (e.g. GEMINI_API_KEY) from a local .env file, which is gitignored.
+load_dotenv(BASE_DIR / '.env')
 
 
 # Quick-start development settings - unsuitable for production
@@ -124,3 +130,24 @@ STATICFILES_DIRS = [BASE_DIR / 'floodAid' / 'static']
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# ===== Chatbot (RAG) settings =====
+# Uses the Gemini API free tier; the key comes from GEMINI_API_KEY in .env.
+# Change this when Google retires the model (list: https://ai.google.dev/gemini-api/docs/models).
+# Writes the answers.
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash')
+# Quick, cheap step that interprets the question (about 1 second on the free tier).
+GEMINI_FAST_MODEL = os.environ.get('GEMINI_FAST_MODEL', 'gemini-3.5-flash-lite')
+# How many chunks to hand to the model per question.
+RAG_TOP_K = 4
+# Longest question we accept, in characters.
+CHAT_MAX_QUESTION_CHARS = 1000
+
+# Print chatbot logs (latency, errors) in the runserver console.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'loggers': {'chat': {'handlers': ['console'], 'level': 'INFO'}},
+}
