@@ -117,3 +117,22 @@ class KnowledgeChunk(models.Model):
 
     def __str__(self):
         return f'{self.document.source} #{self.position}'
+
+
+class ChatRequestLog(models.Model):
+    """Operational metrics for each chatbot request."""
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+    )
+    latency_ms = models.PositiveIntegerField(default=0)
+    category = models.CharField(max_length=32, blank=True)
+    error_code = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    @property
+    def failed(self):
+        return bool(self.error_code)
