@@ -1,0 +1,174 @@
+{% extends 'base.html' %}
+
+{% block title %}Admin Dashboard | FloodAid{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h1>FloodAid Administration</h1>
+      <p class="text-muted">System monitoring and knowledge management</p>
+    </div>
+    <a href="{% url 'chat.admin_dashboard' %}"
+       class="btn btn-outline-secondary">Refresh</a>
+  </div>
+
+  {% for message in messages %}
+    <div class="alert alert-{{ message.tags }}">
+      {{ message }}
+    </div>
+  {% endfor %}
+
+  <h2 class="h4 mb-3">System Performance</h2>
+  <p class="text-muted">Metrics for the past 24 hours</p>
+
+  <div class="row g-3 mb-5">
+    <div class="col-md-3">
+      <div class="card h-100">
+        <div class="card-body">
+          <h3 class="h6">Total Requests</h3>
+          <p class="display-6">{{ request_count }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-3">
+      <div class="card h-100">
+        <div class="card-body">
+          <h3 class="h6">Average Latency</h3>
+          <p class="display-6">
+            {{ average_latency|floatformat:0 }} ms
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-3">
+      <div class="card h-100">
+        <div class="card-body">
+          <h3 class="h6">95th Percentile</h3>
+          <p class="display-6">{{ p95_latency }} ms</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-3">
+      <div class="card h-100">
+        <div class="card-body">
+          <h3 class="h6">Failures</h3>
+          <p class="display-6">{{ failure_count }}</p>
+          <small>{{ failure_rate|floatformat:1 }}% failure rate</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="h4 mb-3">Knowledge Base Management</h2>
+
+  <div class="card mb-5">
+    <div class="card-body">
+      <p>
+        <strong>{{ document_count }}</strong> source documents,
+        <strong>{{ active_documents }}</strong> active,
+        <strong>{{ chunk_count }}</strong> searchable chunks.
+      </p>
+
+      <p class="text-muted">
+        Clearing removes the searchable index but preserves
+        source documents so they can be restored.
+      </p>
+
+      <form method="post"
+            action="{% url 'chat.admin_knowledge' %}"
+            class="mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reload">
+        <button class="btn btn-primary" type="submit">
+          Reload Knowledge Base
+        </button>
+      </form>
+
+      <form method="post"
+            action="{% url 'chat.admin_knowledge' %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="clear">
+
+        <label for="confirm" class="form-label">
+          Type "clear" to confirm:
+        </label>
+        <input type="text" id="confirm" name="confirm"
+               class="form-control mb-2" required
+               pattern="clear">
+
+        <button class="btn btn-danger" type="submit">
+          Clear Knowledge Index
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <h2 class="h4 mb-3">Usage Logs</h2>
+
+  <p>
+    <strong>{{ total_queries }}</strong>
+    requests recorded since logging was enabled.
+  </p>
+
+  <h3 class="h5">Past Seven Days</h3>
+  <div class="table-responsive mb-4">
+    <table class="table table-striped">
+      <thead>
+        <tr><th>Date</th><th>Requests</th><th>Failures</th></tr>
+      </thead>
+      <tbody>
+        {% for day in daily_activity %}
+        <tr>
+          <td>{{ day.day }}</td>
+          <td>{{ day.total }}</td>
+          <td>{{ day.failures }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3">No activity yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="h5">Recent Requests</h3>
+  <div class="table-responsive">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Category</th>
+          <th>Response Time</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        {% for log in recent_queries %}
+        <tr>
+          <td>{{ log.created_at|date:"M d, Y H:i:s T" }}</td>
+          <td>{{ log.category }}</td>
+          <td>{{ log.latency_ms }} ms</td>
+          <td>
+            {% if log.failed %}
+              <span class="text-danger">{{ log.error_code }}</span>
+            {% else %}
+              <span class="text-success">Success</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="4">No chatbot requests recorded.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+</div>
+{% endblock %}
