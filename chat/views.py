@@ -1,11 +1,16 @@
+
+import json
 import logging
 import time
 
-from django.http import JsonResponse
+from django.db import transaction
+from django.http import JsonResponse, StreamingHttpResponse
+
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from .answering import answer
+from .answering.pipeline import RagResult, stream_answer
 from .answering.fallback import extractive_reply
 from .models import ChatRequestLog, Message
 from .safety import NO_ANSWER_RESPONSE
@@ -115,3 +120,35 @@ def ask(request):
         'sources': result.sources,
         'saved': _should_save(result),
     })
+
+
+@require_POST
+def ask_stream(request):
+    """Newline-delimited JSON: incremental text, followed by one canonical reply."""
+    session_key = _session_key(request)
+    text = request.POST.get('q', '')
+    history = _history(session_key)
+
+    def events():
+        # Flush headers immediately while question planning/retrieval runs.
+        yield json.dumps({'type': 'start'}) + '\n'
+        try:
+            for event in stream_answer(text, history):
+                if isinstance(event, RagResult):
+                    saved = _should_save(event)
+                    if saved:
+                        with transaction.atomic():
+                            Message.objects.create(session_key=session_key, role='user', text=text.strip())
+                            Message.objects.create(session_key=session_key, role='bot', text=event.text)
+                    event = {'type': 'done', 'reply': event.text, 'category': event.category,
+                             'sources': event.sources, 'saved': saved}
+                yield json.dumps(event) + '\n'
+        except Exception:
+            logging.getLogger(__name__).exception('Chat stream failed')
+            yield json.dumps({'type': 'error', 'message':
+                              'The response was interrupted. Please try again.'}) + '\n'
+
+    response = StreamingHttpResponse(events(), content_type='application/x-ndjson')
+    response['Cache-Control'] = 'no-cache'
+    response['X-Accel-Buffering'] = 'no'
+    return response

@@ -10,9 +10,9 @@
 Order of checks:
   1. Crisis keywords (chat.safety) run FIRST, before any API call, and always get the fixed
      crisis response, so help never depends on Gemini or the dataset.
-  2. Gemini interprets the question (follow-ups, keywords, category, its own crisis flag).
-  3. The knowledge dataset is searched; nothing relevant -> the fixed "no answer" response.
-  4. Gemini writes a plain-language answer from the retrieved passages.
+  2. The cleaned user question is used directly for retrieval (no Gemini planner call).
+  3. Search the knowledge dataset for relevant context (it may be empty).
+  4. Gemini answers using relevant passages, supplementing gaps with general knowledge.
 If Gemini is unavailable at any point, the bot falls back to quoting the best passage
 with its source (the original extractive reply), so users still get sourced information.
 """
@@ -26,9 +26,9 @@ from google.genai import errors as genai_errors
 
 from ..safety import CRISIS_RESPONSE, NO_ANSWER_RESPONSE, is_crisis
 from .fallback import STALE_WARNING, extractive_reply
-from .generate import generate_answer
+from .generate import BlockedAnswer, generate_answer, generate_answer_stream
 from .llm import MissingAPIKey
-from .query import QuestionError, clean_question, plan_query
+from .query import QuestionError, clean_question
 from .retrieval import retrieve
 
 logger = logging.getLogger(__name__)
@@ -90,6 +90,17 @@ def _sources(passages):
 
 
 def answer(raw_question, history=()):
+    """Retain the existing full-response API for forms and JSON clients."""
+    for event in _answer_events(raw_question, history):
+        if isinstance(event, RagResult):
+            return event
+
+
+def stream_answer(raw_question, history=()):
+    return _answer_events(raw_question, history, stream=True)
+
+
+def _answer_events(raw_question, history=(), stream=False):
     start = time.monotonic()
 
     def done(text, category, sources=(), error=None):
@@ -110,52 +121,64 @@ def answer(raw_question, history=()):
     try:
         question = clean_question(raw_question)
     except QuestionError as exc:
-        return done(str(exc), 'invalid')
+        yield done(str(exc), 'invalid')
+        return
 
     # 1. Crisis check first: no API call, no dependence on the dataset.
     if is_crisis(question):
-        return done(CRISIS_RESPONSE, 'crisis')
+        yield done(CRISIS_RESPONSE, 'crisis')
+        return
 
     history = _trim_history(list(history))
     try:
-        # 2. Understand the question.
-        plan = plan_query(question, history)
-        if plan.crisis:
-            return done(CRISIS_RESPONSE, 'crisis')
-        if plan.category == 'greeting':
-            return done(GREETING_REPLY, 'greeting')
-        if plan.category == 'off_topic':
-            return done(OFF_TOPIC_REPLY, 'off_topic')
+        # Common greetings need no retrieval or Gemini call.
+        if question.casefold().strip(' .!?') in {'hi', 'hello', 'hey', 'thanks', 'thank you'}:
+            yield done(GREETING_REPLY, 'greeting')
+            return
 
-        # 3. Search the dataset.
-        passages = retrieve(plan.search_queries + [plan.standalone_question])
-        if not passages:
-            return done(NO_ANSWER_RESPONSE, 'no_match')
+        # Search directly: the only Gemini call writes the grounded answer.
+        passages = retrieve(question)
 
         # 4. Write the answer.
-        reply = generate_answer(plan.standalone_question, passages, history)
+        if stream:
+            pieces = []
+            for text in generate_answer_stream(question, passages, history):
+                pieces.append(text)
+                yield {'type': 'delta', 'text': text}
+            reply = ''.join(pieces).strip()
+        else:
+            reply = generate_answer(question, passages, history)
         if not reply:
-            return _fallback(question, done, 'empty_or_refused')
+            yield _fallback(question, done, 'empty_or_refused')
+            return
         if any(p.is_stale for p in passages) and 'out of date' not in reply:
             reply += f'\n\n{STALE_WARNING}'
-        return done(reply, 'on_topic', _sources(passages))
+        yield done(reply, 'on_topic', _sources(passages))
+        return
 
+    except BlockedAnswer:
+        yield _fallback(question, done, 'empty_or_refused')
+        return
     except MissingAPIKey:
         logger.error('GEMINI_API_KEY is not set; add it to .env')
-        return _fallback(question, done, 'no_api_key')
+        yield _fallback(question, done, 'no_api_key')
+        return
     except genai_errors.APIError as exc:
         if exc.code in (400, 401, 403) and 'API key' in str(exc):
             logger.error('Gemini rejected the API key')
-            return _fallback(question, done, 'auth')
+            yield _fallback(question, done, 'auth')
+            return
         if exc.code == 429:
             logger.warning('Gemini rate limit hit')
-            return _fallback(question, done, 'rate_limit')
+            yield _fallback(question, done, 'rate_limit')
+            return
         logger.exception('Gemini API error %s', exc.code)
-        return _fallback(question, done, f'api_{exc.code}')
+        yield _fallback(question, done, f'api_{exc.code}')
+        return
     except httpx2.TransportError:
         logger.exception('Could not reach Gemini')
-        return _fallback(question, done, 'connection')
-
+        yield _fallback(question, done, 'connection')
+        return
 
 def _fallback(question, done, error):
     """Gemini failed: quote the best passage with its source instead."""
