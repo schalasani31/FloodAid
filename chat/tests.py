@@ -357,9 +357,11 @@ class AnsweringPipelineTests(AnsweringTestCase):
         # The retrieved passage is actually given to Gemini.
         prompt = last_text(client.answer_calls[0])
         self.assertIn('N95 respirator', prompt)
-        self.assertIn('How do I clean up mold safely?', prompt)
+        self.assertIn('how do i clean mold', prompt)
+        self.assertEqual(client.plan_calls, [])
+        self.assertEqual(len(client.answer_calls), 1)
 
-    def test_follow_up_question_passes_history_to_planner(self):
+    def test_follow_up_passes_history_to_answer_without_planner(self):
         client = self.use_gemini(FakeGemini(plan=make_plan(queries=['well water disinfected'])))
         history = [
             {'role': 'user', 'content': 'How do I clean up mold?'},
@@ -367,10 +369,10 @@ class AnsweringPipelineTests(AnsweringTestCase):
         ]
         answer('what about my well?', history)
 
-        planner_prompt = client.plan_calls[0]['contents']
-        self.assertIn('How do I clean up mold?', planner_prompt)
-        self.assertIn('what about my well?', planner_prompt)
-        # History is also sent to the answer step as real conversation turns.
+        self.assertEqual(client.plan_calls, [])
+        contents = client.answer_calls[0]['contents']
+        self.assertIn('How do I clean up mold?', contents[0].parts[0].text)
+        self.assertIn('what about my well?', contents[-1].parts[0].text)
         self.assertEqual(client.answer_calls[0]['contents'][0].role, 'user')
 
     def test_history_never_starts_with_bot_turn(self):
@@ -391,11 +393,12 @@ class AnsweringPipelineTests(AnsweringTestCase):
         self.assertEqual(result.category, 'invalid')
         self.assertIn('20 characters', result.text)
 
-    def test_off_topic_question_is_redirected(self):
+    def test_question_without_dataset_match_can_use_general_knowledge(self):
         client = self.use_gemini(FakeGemini(plan=make_plan(category='off_topic')))
         result = answer('who won the basketball game?')
-        self.assertEqual(result.category, 'off_topic')
-        self.assertEqual(client.answer_calls, [])
+        self.assertEqual(result.category, 'on_topic')
+        self.assertEqual(len(client.answer_calls), 1)
+        self.assertEqual(result.sources, [])
 
     def test_greeting_gets_intro(self):
         self.use_gemini(FakeGemini(plan=make_plan(category='greeting')))
@@ -403,13 +406,15 @@ class AnsweringPipelineTests(AnsweringTestCase):
         self.assertEqual(result.category, 'greeting')
         self.assertIn('FloodAid', result.text)
 
-    def test_no_matching_passages_uses_fixed_no_answer(self):
+    def test_no_matching_passages_still_calls_gemini_without_false_citations(self):
         client = self.use_gemini(FakeGemini(plan=make_plan(
             queries=['tornado shelter oklahoma'], standalone='tornado shelter oklahoma')))
         result = answer('where is a tornado shelter in oklahoma')
-        self.assertEqual(result.category, 'no_match')
-        self.assertIn('211', result.text)
-        self.assertEqual(client.answer_calls, [])
+        self.assertEqual(result.category, 'on_topic')
+        self.assertEqual(result.text, 'Here is what the sources say.')
+        self.assertEqual(result.sources, [])
+        self.assertEqual(len(client.answer_calls), 1)
+        self.assertIn('<sources>\n\n</sources>', last_text(client.answer_calls[0]))
 
     def test_crisis_keywords_skip_gemini_entirely(self):
         client = self.use_gemini(FakeGemini())
@@ -418,10 +423,12 @@ class AnsweringPipelineTests(AnsweringTestCase):
         self.assertEqual(result.text, CRISIS_RESPONSE)
         self.assertEqual(client.plan_calls, [])
 
-    def test_crisis_flag_from_gemini_gets_crisis_response(self):
-        self.use_gemini(FakeGemini(plan=make_plan(crisis=True)))
-        result = answer('everything is gone and I feel hopeless')
+    def test_crisis_detection_is_local(self):
+        client = self.use_gemini(FakeGemini())
+        result = answer('I am thinking about suicide')
         self.assertEqual(result.text, CRISIS_RESPONSE)
+        self.assertEqual(client.plan_calls, [])
+        self.assertEqual(client.answer_calls, [])
 
     def test_stale_source_adds_warning(self):
         self.use_gemini(FakeGemini(plan=make_plan(queries=['anxious trouble sleeping after flood'])))

@@ -18,7 +18,7 @@
     {% endfor %}
   </div>
 
-  <form class="ask-btn chat-bar" method="post" action="{% url 'chat.index' %}" data-ask-url="{% url 'chat.ask' %}">
+  <form class="ask-btn chat-bar" method="post" action="{% url 'chat.index' %}" data-ask-url="{% url 'chat.ask_stream' %}">
     {% csrf_token %}
     <input class="chat-input" type="text" name="q" placeholder="Ask a question..." autocomplete="off" aria-label="Ask a question" maxlength="1000" autofocus>
     <button class="chat-send" type="submit" aria-label="Send">
@@ -47,9 +47,70 @@
     return div;
   }
 
+  // Keep incoming Gemini chunks smooth even when the network batches them.
+  function createTypewriter(element) {
+    let target = '';
+    let characters = [];
+    let shown = 0;
+    let frame = null;
+    let previousTime = null;
+    let credit = 0;
+    let finishing = false;
+    let resolveFinished;
+    const finished = new Promise(resolve => { resolveFinished = resolve; });
+
+    function tick(time) {
+      frame = null;
+      const elapsed = previousTime === null ? 16 : Math.min(time - previousTime, 50);
+      previousTime = time;
+      credit += elapsed * 0.12; // About 120 characters per second.
+      const count = Math.floor(credit);
+      credit -= count;
+      shown = Math.min(characters.length, shown + count);
+      element.textContent = characters.slice(0, shown).join('');
+      scrollToBottom();
+      if (shown < characters.length) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        previousTime = null;
+        credit = 0;
+        if (finishing) resolveFinished();
+      }
+    }
+
+    function set(text) {
+      // A fallback replaces an interrupted answer; do not blend the two.
+      const visible = characters.slice(0, shown).join('');
+      if (!text.startsWith(visible)) {
+        shown = 0;
+        element.textContent = '';
+      }
+      target = text;
+      characters = Array.from(text); // Keep Unicode characters intact.
+      if (shown < characters.length && frame === null) {
+        frame = requestAnimationFrame(tick);
+      }
+    }
+
+    return {
+      append(text) { set(target + text); },
+      set,
+      finish() {
+        finishing = true;
+        if (shown >= characters.length) resolveFinished();
+        return finished;
+      },
+      cancel() {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        resolveFinished();
+      },
+    };
+  }
+
   async function send(text) {
     text = text.trim();
-    if (!text) return;
+    if (!text || input.disabled) return;
 
     const suggestions = document.querySelector('.chat-suggestions');
     if (suggestions) suggestions.remove();
@@ -59,6 +120,9 @@
     input.disabled = sendButton.disabled = true;
     const typing = addMessage('bot', 'FloodAid is typing…', 'chat-typing');
 
+    const writer = createTypewriter(typing);
+    let receivedText = false;
+    let completed = false;
     try {
       const response = await fetch(form.dataset.askUrl, {
         method: 'POST',
@@ -66,16 +130,56 @@
         body: new URLSearchParams({ q: text }),
       });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      const data = await response.json();
-      typing.remove();
-      if (!data.saved) {
-        userBubble.remove();
-        input.value = text;  // let them fix it instead of retyping
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+
+      function handleLine(line) {
+        if (!line.trim()) return;
+        const data = JSON.parse(line);
+        if (data.type === 'delta') {
+          if (!receivedText) {
+            typing.textContent = '';
+            typing.classList.remove('chat-typing');
+            receivedText = true;
+          }
+          writer.append(data.text);
+        } else if (data.type === 'done') {
+          // Queue the final text; never jump past characters still being typed.
+          if (!receivedText) typing.textContent = '';
+          typing.classList.remove('chat-typing');
+          writer.set(data.reply);
+          completed = true;
+          if (!data.saved) {
+            userBubble.remove();
+            input.value = text;
+          }
+          scrollToBottom();
+        } else if (data.type === 'error') {
+          throw new Error(data.message);
+        }
       }
-      addMessage('bot', data.reply);
+
+      try {
+        while (true) {
+          const {value, done} = await reader.read();
+          pending += decoder.decode(value, {stream: !done});
+          const lines = pending.split('\n');
+          pending = lines.pop();
+          lines.forEach(handleLine);
+          if (done) break;
+        }
+        if (pending.trim()) handleLine(pending);
+        if (!completed) throw new Error('Incomplete response');
+        await writer.finish();
+      } finally {
+        await reader.cancel();
+        reader.releaseLock();
+      }
     } catch (err) {
-      typing.remove();
-      addMessage('bot', "Sorry, I couldn't send that. Please check your connection and try again.");
+      writer.cancel();
+      typing.classList.remove('chat-typing');
+      typing.textContent = "Sorry, the response was interrupted. Please check your connection and try again.";
       input.value = text;
     } finally {
       input.disabled = sendButton.disabled = false;

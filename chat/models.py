@@ -28,11 +28,12 @@ class Message(models.Model):
 
 class KnowledgeDocument(models.Model):
     # One document in the RAG dataset. Either synced from a file in RAG_KNOWLEDGE_DIR
-    # (origin='file') or written directly in the Django admin (origin='manual').
+    # (origin='file'), written in admin (origin='manual'), or scraped (origin='url').
 
     ORIGIN_CHOICES = [
         ('file', 'File'),
         ('manual', 'Manual'),
+        ('url', 'Web page'),
     ]
 
     # For file documents this is the path relative to RAG_KNOWLEDGE_DIR, e.g. "faq/shipping.md".
