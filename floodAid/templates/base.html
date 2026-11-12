@@ -24,6 +24,18 @@
   <nav class="p-3 navbar navbar-dark navbar-expand-lg site-header">
     <div class="container">
       <a class="navbar-brand alata-regular" href="{% url 'home.index' %}">FloodAid</a>
+      <div class="d-flex gap-3 align-items-center">
+        <a class="nav-link text-white" href="{% url 'chat.index' %}">
+          Chat
+        </a>
+      
+        {% if request.user.is_staff %}
+          <a class="nav-link text-white"
+             href="{% url 'chat.admin_dashboard' %}">
+            Admin Dashboard
+          </a>
+        {% endif %}
+      </div>
       {# Nav links go here once more pages exist, e.g. #}
       {# <a class="nav-link" href="{% url 'home.about' %}">About</a> #}
     </div>
