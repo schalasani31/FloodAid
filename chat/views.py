@@ -1,17 +1,21 @@
+
 import json
 import logging
+import time
 
 from django.db import transaction
 from django.http import JsonResponse, StreamingHttpResponse
+
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from .answering import answer
 from .answering.pipeline import RagResult, stream_answer
 from .answering.fallback import extractive_reply
-from .models import Message
+from .models import ChatRequestLog, Message
 from .safety import NO_ANSWER_RESPONSE
 
+logger = logging.getLogger(__name__)
 NO_ANSWER = NO_ANSWER_RESPONSE
 
 # Example questions shown on an empty chat ("Try asking").
@@ -51,13 +55,41 @@ def _should_save(result):
 
 
 def _handle_question(session_key, text):
-    """Answer a question and save both sides of the exchange. Returns the RagResult."""
+    """Answer a question, save the exchange, and record metrics."""
     history = _history(session_key)
-    result = answer(text, history)
-    # Don't save empty or over-long input, so the user can fix it and resend.
+    started = time.monotonic()
+
+    try:
+        result = answer(text, history)
+    except Exception as exc:
+        ChatRequestLog.objects.create(
+            latency_ms=max(
+                0, int((time.monotonic() - started) * 1000)
+            ),
+            category='exception',
+            error_code=type(exc).__name__[:80],
+        )
+        logger.exception('Unhandled chatbot request failure')
+        raise
+
+    ChatRequestLog.objects.create(
+        latency_ms=max(0, result.latency_ms),
+        category=result.category[:32],
+        error_code=(result.error or '')[:80],
+    )
+
     if _should_save(result):
-        Message.objects.create(session_key=session_key, role='user', text=text.strip())
-        Message.objects.create(session_key=session_key, role='bot', text=result.text)
+        Message.objects.create(
+            session_key=session_key,
+            role='user',
+            text=text.strip(),
+        )
+        Message.objects.create(
+            session_key=session_key,
+            role='bot',
+            text=result.text,
+        )
+
     return result
 
 
