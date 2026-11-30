@@ -1,127 +1,48 @@
-# FloodAid: ingestion and Gemini setup
+# FloodAid
 
-## Existing project
+FloodAid is a Django web application that helps people find information about flood recovery. Its conversational interface covers topics such as drinking water safety, mold cleanup, generator hazards, and mental health resources after flooding.
 
-This Django app already has 18 Markdown knowledge files, SQLite document/chunk storage,
-local hashing embeddings, a file-sync command, Django admin editing, and a Gemini chatbot pipeline.
-Ingestion reuses the existing retrieval and storage. Later chat improvements add single-call streaming and general-knowledge answers when retrieved context is insufficient.
-ChromaDB is not needed and is not a project dependency.
+## How it works
 
-## How stories 2, 3, 5 and 6 connect
+- **Chat.** Ask questions in plain language. FloodAid searches its local knowledge base for relevant passages and can use Google Gemini to generate and stream a response.
+- **Source references.** The chat can surface links to retrieved resources. Gemini can supplement those resources with general knowledge. If Gemini is unavailable, FloodAid can fall back to a relevant excerpt when one is available.
+- **Knowledge management.** Maintainers can import local documents, ingest public web pages, and manage source metadata in Django admin. Documents and searchable chunks are stored in SQLite.
 
-| Story | Existing implementation | How ingestion connects |
-| --- | --- | --- |
-| 2: Ask natural-language questions | `chat/views.py` accepts questions; the cleaned question searches the dataset directly, then Gemini writes the answer. | New imported documents can be found by those searches. |
-| 3: Answers grounded in the dataset | `chat/answering/retrieval.py` finds passages; `generate.py` sends them to Gemini as preferred context, with general knowledge allowed to fill gaps; `fallback.py` quotes a matching passage if Gemini is unavailable. | Both ingestion methods save into that same dataset, including source URLs. |
-| 5: Define and update the dataset | `sync_knowledge` updates local files; Django admin supports manual documents, review dates, and activation. | Reimporting a URL updates its existing document rather than duplicating it. |
-| 6: At least two ingestion methods | File import already existed. | The new `ingest_url` command adds web-page scraping as a distinct second method. |
+## Run locally
 
-Retrieved context supports grounding, but answers can now include general knowledge beyond the dataset. The model is instructed to attribute claims only when a retrieved passage supports them.
-Existing tests check that retrieved passages reach the answer prompt and missing matches are handled.
+You need Python 3.11 or later and Git. Run these commands from a terminal:
 
-## Setup in VS Code (PowerShell)
-
-Open the repository folder containing `manage.py`. Select `.venv` using
-**Python: Select Interpreter**. In its terminal:
-
-```powershell
+```text
+git clone https://github.com/schalasani31/FloodAid.git
+cd FloodAid
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe manage.py migrate
 ```
 
-## Gemini API key
+Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash or Zsh. Then run:
 
-The existing `floodAid/settings.py` loads `.env` and `chat/answering/llm.py` passes
-`GEMINI_API_KEY` to Google's SDK. No chatbot rewrite is needed.
-
-1. Create an API key in Google AI Studio: https://aistudio.google.com/apikey
-2. Open the local `.env` next to `manage.py` and set `GEMINI_API_KEY=your_actual_key`.
-3. Restart the development server after saving. Never commit or share `.env`.
-
-The local `.env` has a blank key ready to fill in. The tracked `.env.example` remains a template.
-Model choices still come from the existing `GEMINI_MODEL` and `GEMINI_FAST_MODEL` settings.
-You can override them in `.env` if your account needs other models.
-Without a valid key, the existing chatbot falls back to quoting dataset passages;
-ingestion and retrieval do not require a key.
-
-## Method 1: import local files
-
-Add `.txt`, `.md`, or `.markdown` files under `knowledge/` and run:
-
-```powershell
-.\.venv\Scripts\python.exe manage.py sync_knowledge
+```text
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py sync_knowledge
+python manage.py runserver
 ```
 
-This existing command creates/updates documents, chunks their text, and embeds it.
-Unchanged files are skipped. Missing files are deactivated. `--dry-run` previews changes.
-`--dir "path/to/folder"` uses another folder as the complete set of file-origin documents.
+Open [FloodAid](http://127.0.0.1:8000/) or go directly to the [chat](http://127.0.0.1:8000/chat/).
 
-## Preload the knowledge base
+For Gemini-generated responses, create a local `.env` file next to `manage.py` and set `GEMINI_API_KEY` to your Google AI Studio API key. You can also set `GEMINI_MODEL` and `GEMINI_FAST_MODEL` to model IDs available to your account. Restart the server after editing the file.
 
-Chatbot users never supply URLs. Developers preload both source types once:
+## Manage sources and run tests
 
-```powershell
-.\.venv\Scripts\python.exe manage.py sync_knowledge
-.\.venv\Scripts\python.exe manage.py ingest_urls
-```
+| Command | Purpose |
+| --- | --- |
+| `python manage.py sync_knowledge` | Import or refresh local documents from `knowledge/`. |
+| `python manage.py ingest_urls` | Import the sources listed in `knowledge/sources.json`. |
+| `python manage.py ingest_url URL` | Import or refresh a single public HTML page. |
+| `python manage.py createsuperuser` | Create an account for the Django admin at `/admin/`. |
+| `python manage.py test` | Run the Django test suite. |
 
-The second command reads `knowledge/sources.json`, preconfigured with SAMHSA and Atlanta Watershed URLs
-already cited by the local dataset. Edit that list to choose other sources.
-The downloaded text is saved locally; questions do not trigger web scraping.
-Rerun imports when you want to refresh content. A failed page is reported without
-discarding successful imports or the existing local-file dataset.
+The `chat/` app contains the chat interface, retrieval pipeline, ingestion commands, and knowledge models. The `home/` app serves the landing page, and `floodAid/` contains the Django project settings and URL configuration.
 
-## Method 2: scrape a web page
+## Acknowledgments
 
-Web scraping downloads a page and extracts its readable text rather than requiring
-you to copy it into a local file.
-
-```powershell
-.\.venv\Scripts\python.exe manage.py ingest_url "https://example.org/flood-recovery" --publisher "Example Agency"
-```
-
-Replace the example URL with the HTML page you want to import.
-The command removes menus/scripts, extracts main text, and saves its title, publisher,
-and original URL. It reuses the existing chunking/embedding code and SQLite storage.
-Importing the same URL again updates one document. `sync_knowledge` leaves web documents alone.
-You can use `--title "My title"` to override the page title.
-
-Only set `--last-reviewed YYYY-MM-DD` after checking the source yourself.
-Importing does not automatically mark information as reviewed. Changed content resets the review date.
-
-This developer command fetches a single HTML page (up to 2 MB, 20-second network timeout).
-It does not crawl links, render JavaScript, import PDFs, or bypass logins/access restrictions.
-
-## Run and test
-
-```powershell
-.\.venv\Scripts\python.exe manage.py runserver
-```
-
-Open http://127.0.0.1:8000/chat/ and ask about an imported document.
-
-```powershell
-.\.venv\Scripts\python.exe manage.py test chat
-```
-
-The existing chatbot tests mock Gemini calls. New ingestion tests mock web downloads
-and check extraction, citations, repeated imports, invalid pages, and coexistence with file sync.
-
-## Direct retrieval and streaming
-
-The chatbot now skips the Gemini question-planning call. It cleans the question,
-runs the existing local crisis check, and searches the knowledge chunks directly.
-For a matching question, one Gemini request generates the grounded answer.
-Conversation history still reaches the answer model, but follow-up questions are no longer
-rewritten before search. Include the topic in a follow-up for the best retrieval results.
-Unmatched questions still go to Gemini for a general-knowledge answer; simple greetings are handled locally. If Gemini is unavailable, the existing sourced/no-answer fallback remains.
-
-The chat page uses `/chat/ask/stream/` to display Gemini text chunks in the existing bubble
-as they arrive. It saves the final reply after completion. The regular JSON and plain-form
-routes still return complete answers. Restart the server and refresh the page after updating.
-
-Answers should address the question naturally instead of saying "the provided sources do not mention".
-Retrieved context is preferred where relevant; Gemini can fill gaps using general knowledge.
-This relaxes strict dataset-only grounding. Source links represent retrieved references, not proof
-that every generated claim came from those references. No additional Gemini planning call is used.
+FloodAid was adapted from **2340 Group Project 3**, originally developed by [Team 4](https://github.com/annabethhoyal/2340_Project3_Team4).
